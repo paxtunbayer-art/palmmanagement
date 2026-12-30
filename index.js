@@ -50,6 +50,9 @@ const logTo = async (id, payload) => {
 
 const dash = require('./dashboard')({ db, save, newId, env, isStaff, isManager, logTo });
 
+const careers = require('./careers')({ db, save, newId, isManager, page: dash.page });
+const WELCOME_CHANNEL = '1587943620391211109';
+
 // ---------- command definitions ----------
 const idOpt = (o) => o.setName('id').setDescription('ID').setRequired(true);
 const userOpt = (name, desc, req = true) => (o) => o.setName(name).setDescription(desc).setRequired(req);
@@ -77,6 +80,7 @@ const commands = [
   new Cmd().setName('say').setDescription('Send a plain message as the bot')
     .addStringOption(textOpt('message', 'Message (type \\n for a new line)', true, 2000)),
   new Cmd().setName('dashboard').setDescription('Post the dashboard in this channel'),
+  new Cmd().setName('careers').setDescription('Post the careers panel'),
   new Cmd().setName('giveaway').setDescription('Giveaways')
     .addSubcommand(s => s.setName('start').setDescription('Start a new giveaway')
       .addStringOption(textOpt('prize', 'Prize', true, 200))
@@ -144,7 +148,7 @@ async function drawGiveaway(id, reroll = false) {
 
 // ---------- handlers ----------
 const staffOnly = ['designer', 'loa', 'quality-control'];
-const managerOnly = ['adschedule', 'embed', 'giveaway', 'managepackage', 'promote', 'say', 'dashboard'];
+const managerOnly = ['adschedule', 'embed', 'giveaway', 'managepackage', 'promote', 'say', 'dashboard', 'careers'];
 
 const handlers = {
   async ping(i) { await say(i, 'Pong', `${Math.max(0, Math.round(client.ws.ping))} ms`); },
@@ -207,9 +211,16 @@ const handlers = {
   },
 
   async dashboard(i) {
-    try { await i.channel.send(dash.post()); }
+    try { db.dashboardUrl = (await i.channel.send(dash.post())).url; save(); }
     catch (e) { console.error(e); return say(i, 'Could not post', 'I need View Channel, Send Messages and Attach Files here.'); }
     return say(i, 'Posted', 'The dashboard is live.');
+  },
+
+  async careers(i) {
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    try { await careers.post(client); }
+    catch (e) { console.error(e); return i.editReply(v2('Could not post', 'Check my permissions in the career channel.')); }
+    return i.editReply(v2('Posted', 'The careers panel is live.'));
   },
 
   async giveaway(i) {
@@ -400,7 +411,7 @@ async function tick() {
 }
 
 // ---------- startup ----------
-const client = new Client({ intents: [GatewayIntentBits.Guilds], allowedMentions: { parse: [] } });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers], allowedMentions: { parse: [] } });
 
 client.once('ready', async () => {
   await new REST().setToken(env.DISCORD_TOKEN)
@@ -409,10 +420,28 @@ client.once('ready', async () => {
   setInterval(tick, 30000);
 });
 
+client.on('guildMemberAdd', async (member) => {
+  if (member.guild.id !== env.GUILD_ID || member.user.bot) return;
+  const buttonsRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('members').setLabel(String(member.guild.memberCount))
+      .setEmoji({ id: '1587968637933715496' }).setStyle(ButtonStyle.Secondary).setDisabled(true));
+  if (db.dashboardUrl) buttonsRow.addComponents(
+    new ButtonBuilder().setLabel('Dashboard').setStyle(ButtonStyle.Link).setURL(db.dashboardUrl));
+  await logTo(WELCOME_CHANNEL, {
+    components: [
+      new TextDisplayBuilder().setContent(`Hey <@${member.id}>, welcome to the community! Let us know if you need any help getting started.\n-# Crafted Just For You`),
+      buttonsRow,
+    ],
+    flags: V2,
+    allowedMentions: { users: [member.id] },
+  });
+});
+
 client.on('interactionCreate', async (i) => {
   try {
     if (!i.inCachedGuild() || i.guildId !== env.GUILD_ID) return;
     if (i.customId?.startsWith('dash:')) return await dash.handle(i);
+    if (i.customId?.startsWith('app:')) return await careers.handle(i);
     if (i.isButton()) return await onButton(i);
     if (!i.isChatInputCommand()) return;
     const name = i.commandName;

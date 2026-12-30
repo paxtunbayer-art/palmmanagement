@@ -47,7 +47,7 @@ const FAQ = [
   '**Q:** My designer hasn’t replied. Should I keep pinging them?\n**A:** Please don’t spam ping, as it can get your order closed without a refund. Open a ticket and our team will step in.',
   '**Q:** I can’t claim my package or marketplace item. What now?\n**A:** Make sure your account is verified with Dock, then try again.',
   '**Q:** Can I report someone who should be blacklisted?\n**A:** We only handle reports about things outside our server when Palm Customs is directly involved or a staff member has broken the Terms of Service.',
-  '**Q:** Are you hiring designers or support staff?\n**A:** Designer applications are welcome. Support applications are closed unless we announce otherwise.',
+  '**Q:** Are you hiring designers or support staff?\n**A:** Designer applications are welcome. Apply in <#1587943121629487265>.',
 ];
 
 module.exports = ({ db, save, newId, env, isStaff, isManager, logTo }) => {
@@ -56,7 +56,7 @@ module.exports = ({ db, save, newId, env, isStaff, isManager, logTo }) => {
 
   const ticketPage = (t) => ({
     ...page('assistance.png', [
-      `## Support Ticket\n<@${t.user}> has opened a ticket. Share every detail that will help our team assist you quickly. Please be patient, avoid pinging, and stay respectful.\n\n**Inquiry:** ${t.inquiry}` +
+      `## Support Ticket\n${t.ping ? t.ping + '\n' : ''}<@${t.user}> has opened a ticket. Share every detail that will help our team assist you quickly. Please be patient, avoid pinging, and stay respectful.\n\n**Inquiry:** ${t.inquiry}` +
       (t.claimed ? `\n**Claimed by:** <@${t.claimed}>` : '') + (t.escalated ? '\n**Status:** Escalated to management' : ''),
     ], [row(
       btn('dash:claim', t.claimed ? 'Unclaim' : 'Claim').setEmoji({ id: '1587964929300889740' }),
@@ -91,13 +91,12 @@ module.exports = ({ db, save, newId, env, isStaff, isManager, logTo }) => {
         ],
       });
       const t = { user: i.user.id, inquiry: i.fields.getTextInputValue('inquiry') };
+      if (pinged) t.ping = `<@${isRole ? '&' : ''}${TICKET_PING}>`;
       db.support[channel.id] = t;
       save();
-      await channel.send(ticketPage(t));
-      if (pinged) await channel.send({
-        components: [text(`<@${isRole ? '&' : ''}${TICKET_PING}> a new ticket has been opened.`)],
-        flags: V2,
-        allowedMentions: isRole ? { roles: [TICKET_PING] } : { users: [TICKET_PING] },
+      await channel.send({
+        ...ticketPage(t),
+        allowedMentions: { users: isRole ? [t.user] : [t.user, TICKET_PING], roles: isRole ? [TICKET_PING] : [] },
       });
       return await reply(`Your ticket is ready: <#${channel.id}>`);
     } finally { creating.delete(i.user.id); }
@@ -116,7 +115,14 @@ module.exports = ({ db, save, newId, env, isStaff, isManager, logTo }) => {
         components: [new ContainerBuilder().addTextDisplayComponents(text('## Store & Pricing')).addActionRowComponents(row(link('Store', STORE), link('Pricing', PRICING)))],
         flags: HIDDEN,
       });
-      return note(i, '## About Us\nPalm Customs makes custom creations, crafted just for you.');
+      return note(i, [
+        '## About Palm Customs',
+        'Palm Customs is a creative studio built around one promise: **Crafted Just For You**. Every project starts with your idea, and our job is to turn it into something that looks and feels like your own.',
+        '### What We Create\n- **Liveries** that give your vehicles and teams a recognisable identity.\n- **Clothing** for groups, staff uniforms and personal style.\n- **Logos** that help your community stand out.\n- **GFX** for thumbnails, banners, adverts and showcases.\n- **Bot Development** to help your server run smoothly.',
+        '### What We Stand For\n**Quality:** we care about the details, from the first draft to the final delivery.\n**Affordability:** great work should be within reach for communities of every size.\n**Communication:** we want you to feel informed and heard while your order is in progress.\n**Respect:** clients and staff deserve to be treated well.',
+        '### More Than Orders\nWe are also a community. Join our events and giveaways, share your ideas and get to know the people behind the designs.',
+        '### Get Started\nBrowse the Store and Pricing channels, or press **Contact Support** if you have a question. Think you have what it takes to create with us? Visit <#1587943121629487265>.',
+      ].join('\n\n'));
     }
     if (action === 'cancel') return i.update({ components: [new ContainerBuilder().addTextDisplayComponents(text('Support request cancelled.'))], attachments: [], flags: V2 });
     if (action === 'ask') return i.showModal(new ModalBuilder().setCustomId('dash:open').setTitle('Contact Support')
@@ -161,5 +167,5 @@ module.exports = ({ db, save, newId, env, isStaff, isManager, logTo }) => {
     });
   }
 
-  return { handle, post: () => ({ ...dashboard(), flags: V2 }) };
+  return { handle, page, post: () => ({ ...dashboard(), flags: V2 }) };
 };
