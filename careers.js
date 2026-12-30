@@ -21,15 +21,46 @@ module.exports = ({ db, save, newId, isManager, page }) => {
   db.apps ||= {};
   const pendingFor = (user) => Object.values(db.apps).some(a => a.user === user && a.status === 'pending');
 
-  async function post(client) {
+  const DEFAULT_TEXT = 'Welcome to **Palm Customs** careers. We are looking for talented people to join our **Creative Department**. Every application is reviewed carefully, so take your time.\n\n' +
+    '### Requirements:\n- Past experience in designing or development.\n- Professionalism and activity.\n- 13 years of age minimum.';
+  db.career = { open: true, text: DEFAULT_TEXT, messageId: null, ...db.career };
+  const CLOSED = 'Applications are currently closed. Please check back later.';
+
+  const panelMessage = () => {
     // Uses assets/application.png if you add one, otherwise the dashboard banner.
     const banner = fs.existsSync(path.join(__dirname, 'assets', 'application.png')) ? 'application.png' : 'dashboard.png';
-    const msg = page(banner, [
-      '## Careers\nWelcome to **Palm Customs** careers. We are looking for talented people to join our **Creative Department**. Every application is reviewed carefully, so take your time.\n\n' +
-      '### Requirements:\n- Past experience in designing or development.\n- Professionalism and activity.\n- 13 years of age minimum.\n\nSelect the button below to open the application.',
-    ], [row(btn('app:start', 'Designer Application', ButtonStyle.Secondary))]);
-    await (await client.channels.fetch(CAREER_CHANNEL)).send({ ...msg, flags: V2 });
+    const { open, text } = db.career;
+    return {
+      ...page(banner, [`## Careers\n${text}\n\n**Status:** ${open ? '🟢 Open' : '🔴 Closed'}\n${open ? 'Select the button below to open the application.' : CLOSED}`],
+        [row(btn('app:start', 'Designer Application', ButtonStyle.Secondary).setDisabled(!open))]),
+      flags: V2,
+    };
+  };
+
+  const current = async (client) => {
+    const channel = await client.channels.fetch(CAREER_CHANNEL);
+    const msg = db.career.messageId ? await channel.messages.fetch(db.career.messageId).catch(() => null) : null;
+    return { channel, msg };
+  };
+
+  // Posts a new panel.
+  async function post(client) {
+    const { channel } = await current(client);
+    db.career.messageId = (await channel.send(panelMessage())).id;
+    save();
   }
+
+  // Updates the existing panel. Returns false if there is none.
+  async function refresh(client) {
+    save();
+    const { msg } = await current(client);
+    if (msg) await msg.edit({ ...panelMessage(), attachments: [] });
+    return Boolean(msg);
+  }
+
+  const editForm = () => new ModalBuilder().setCustomId('app:edit').setTitle('Edit Careers Panel').addLabelComponents(
+    new LabelBuilder().setLabel('Panel text').setTextInputComponent(new TextInputBuilder()
+      .setCustomId('text').setStyle(TextInputStyle.Paragraph).setMaxLength(3000).setValue(db.career.text)));
 
   const form = () => {
     const label = (text) => new LabelBuilder().setLabel(text);
@@ -49,6 +80,7 @@ module.exports = ({ db, save, newId, isManager, page }) => {
   async function submit(i) {
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const reply = (t) => i.editReply({ components: [box(t)], flags: V2 });
+    if (!db.career.open) return reply(CLOSED);
     if (pendingFor(i.user.id)) return reply('You already have an application under review.');
     const id = newId();
     const get = (n) => i.fields.getTextInputValue(n);
@@ -89,6 +121,7 @@ module.exports = ({ db, save, newId, isManager, page }) => {
   async function handle(i) {
     const [, action, id] = i.customId.split(':');
     if (action === 'start') {
+      if (!db.career.open) return i.reply({ components: [box(CLOSED)], flags: V2 | MessageFlags.Ephemeral });
       if (pendingFor(i.user.id)) return i.reply({ components: [box('You already have an application under review.')], flags: V2 | MessageFlags.Ephemeral });
       return i.showModal(form());
     }
@@ -96,6 +129,12 @@ module.exports = ({ db, save, newId, isManager, page }) => {
 
     const hidden = (t) => ({ components: [box(t)], flags: V2 | MessageFlags.Ephemeral });
     if (!isManager(i.member)) return i.reply(hidden('Managers only.'));
+    if (action === 'edit') {
+      db.career.text = i.fields.getTextInputValue('text');
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      const found = await refresh(i.client);
+      return i.editReply({ components: [box(found ? 'Careers panel updated.' : 'Saved. Run /careers post to show it.')], flags: V2 });
+    }
     const app = db.apps[id];
     if (!app || app.status !== 'pending') return i.reply(hidden('This application was already handled.'));
     const yes = action === 'accept';
@@ -120,5 +159,5 @@ module.exports = ({ db, save, newId, isManager, page }) => {
     return i.editReply({ components: [box(`${answers}\n\n**${yes ? 'Accepted' : 'Denied'}** by <@${i.user.id}>`)], flags: V2 });
   }
 
-  return { post, handle };
+  return { post, refresh, editForm, handle };
 };

@@ -80,7 +80,11 @@ const commands = [
   new Cmd().setName('say').setDescription('Send a plain message as the bot')
     .addStringOption(textOpt('message', 'Message (type \\n for a new line)', true, 2000)),
   new Cmd().setName('dashboard').setDescription('Post the dashboard in this channel'),
-  new Cmd().setName('careers').setDescription('Post the careers panel'),
+  new Cmd().setName('careers').setDescription('Manage the careers panel')
+    .addSubcommand(s => s.setName('post').setDescription('Post a new careers panel'))
+    .addSubcommand(s => s.setName('open').setDescription('Let people apply'))
+    .addSubcommand(s => s.setName('close').setDescription('Stop applications'))
+    .addSubcommand(s => s.setName('edit').setDescription('Edit the panel text')),
   new Cmd().setName('giveaway').setDescription('Giveaways')
     .addSubcommand(s => s.setName('start').setDescription('Start a new giveaway')
       .addStringOption(textOpt('prize', 'Prize', true, 200))
@@ -217,10 +221,21 @@ const handlers = {
   },
 
   async careers(i) {
+    const sub = i.options.getSubcommand();
+    if (sub === 'edit') return i.showModal(careers.editForm());
     await i.deferReply({ flags: MessageFlags.Ephemeral });
-    try { await careers.post(client); }
-    catch (e) { console.error(e); return i.editReply(v2('Could not post', 'Check my permissions in the career channel.')); }
-    return i.editReply(v2('Posted', 'The careers panel is live.'));
+    try {
+      if (sub === 'post') {
+        await careers.post(client);
+        return await i.editReply(v2('Posted', 'The careers panel is live.'));
+      }
+      db.career.open = sub === 'open';
+      const found = await careers.refresh(client);
+      return await i.editReply(v2(sub === 'open' ? 'Applications opened' : 'Applications closed', found ? 'The panel is updated.' : 'Run /careers post to show the panel.'));
+    } catch (e) {
+      console.error(e);
+      return i.editReply(v2('Failed', 'Check my permissions in the career channel.'));
+    }
   },
 
   async giveaway(i) {
@@ -413,9 +428,14 @@ async function tick() {
 // ---------- startup ----------
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers], allowedMentions: { parse: [] } });
 
-client.once('ready', async () => {
-  await new REST().setToken(env.DISCORD_TOKEN)
-    .put(Routes.applicationGuildCommands(client.user.id, env.GUILD_ID), { body: commands });
+client.once('clientReady', async () => {
+  try {
+    await new REST().setToken(env.DISCORD_TOKEN)
+      .put(Routes.applicationGuildCommands(client.user.id, env.GUILD_ID), { body: commands });
+    console.log(`Registered ${commands.length} slash commands.`);
+  } catch (e) {
+    console.error('COMMANDS NOT REGISTERED. Check GUILD_ID and that the bot was invited with the applications.commands scope.', e.message);
+  }
   console.log(`Palm Customs bot online as ${client.user.tag}`);
   setInterval(tick, 30000);
 });
@@ -455,4 +475,13 @@ client.on('interactionCreate', async (i) => {
   }
 });
 
-client.login(env.DISCORD_TOKEN);
+const missing = ['DISCORD_TOKEN', 'GUILD_ID'].filter(k => !env[k]);
+if (missing.length) {
+  console.error(`Fill in these values in .env: ${missing.join(', ')}`);
+  process.exit(1);
+}
+client.login(env.DISCORD_TOKEN).catch((e) => {
+  console.error('LOGIN FAILED:', e.message);
+  if (/disallowed intents/i.test(e.message)) console.error('Turn on Server Members Intent in the Developer Portal under Bot.');
+  process.exit(1);
+});
