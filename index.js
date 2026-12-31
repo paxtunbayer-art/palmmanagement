@@ -447,9 +447,11 @@ client.on('guildMemberAdd', async (member) => {
       .setEmoji({ id: '1587968637933715496' }).setStyle(ButtonStyle.Secondary).setDisabled(true));
   if (db.dashboardUrl) buttonsRow.addComponents(
     new ButtonBuilder().setLabel('Dashboard').setStyle(ButtonStyle.Link).setURL(db.dashboardUrl));
+  buttonsRow.addComponents(new ButtonBuilder().setLabel('Portal').setStyle(ButtonStyle.Link)
+    .setURL('https://discord.com/channels/1587936517823791264/1587942433122033798'));
   await logTo(WELCOME_CHANNEL, {
     components: [
-      new TextDisplayBuilder().setContent(`Hey <@${member.id}>, welcome to the community! Let us know if you need any help getting started.\n-# Crafted Just For You`),
+      new TextDisplayBuilder().setContent(`> **Hey <@${member.id}>, welcome to Palm Customs! Let us know if you need any help getting started. Crafted Just For You.**`),
       buttonsRow,
     ],
     flags: V2,
